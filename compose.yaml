@@ -1,6 +1,7 @@
 services:
   reader:
-    build: .
+    image: ghcr.io/rishabpuranika/webnovel-reader:latest # `docker compose pull` fetches what GitHub Actions built
+    build: . # still lets you build locally with `docker compose up -d --build`
     container_name: webnovel-reader
     restart: unless-stopped # comes back whenever Docker starts, e.g. after you sign in
     ports:
