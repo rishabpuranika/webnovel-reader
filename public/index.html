@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#16171a" />
+    <title>Reader</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script>
+      // Apply the saved theme before first paint, so dark mode never flashes white.
+      try {
+        const s = JSON.parse(localStorage.getItem('settings') || '{}');
+        document.documentElement.dataset.theme = s.theme || 'dark';
+        document.documentElement.dataset.font = s.font || 'serif';
+      } catch {}
+    </script>
+  </head>
+  <body data-view="home">
+    <div id="progress" aria-hidden="true"><div></div></div>
+    <header id="bar">
+      <button type="button" class="icon-btn" id="menu-btn" aria-label="Menu" aria-controls="menu">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+      </button>
+      <span id="bar-title"></span>
+      <button type="button" class="icon-btn" id="dl" aria-label="Download chapters for offline">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+      </button>
+      <button type="button" class="icon-btn" id="gear" aria-label="Display settings"><span class="aa">Aa</span></button>
+    </header>
+
+    <main id="view"></main>
+
+    <dialog id="settings" aria-labelledby="settings-title">
+      <form method="dialog">
+        <h2 id="settings-title">Display</h2>
+        <fieldset class="themes">
+          <legend>Theme</legend>
+          <label class="swatch light"><input type="radio" name="theme" value="light" /><span>Light</span></label>
+          <label class="swatch sepia"><input type="radio" name="theme" value="sepia" /><span>Sepia</span></label>
+          <label class="swatch dark"><input type="radio" name="theme" value="dark" /><span>Dark</span></label>
+          <label class="swatch black"><input type="radio" name="theme" value="black" /><span>Black</span></label>
+        </fieldset>
+        <label class="row">Text size <input type="range" name="size" min="14" max="30" step="1" /></label>
+        <label class="row">Line spacing <input type="range" name="spacing" min="1.3" max="2.3" step="0.1" /></label>
+        <label class="row">Text width <input type="range" name="width" min="30" max="90" step="2" /></label>
+        <label class="row"
+          >Font
+          <select name="font">
+            <option value="serif">Serif</option>
+            <option value="sans">Sans</option>
+          </select>
+        </label>
+        <label class="row check"><input type="checkbox" name="endless" /> Endless scroll (next chapter loads below)</label>
+        <button class="btn primary wide">Done</button>
+      </form>
+    </dialog>
+
+    <dialog id="menu" class="drawer" aria-label="Menu">
+      <nav>
+        <a href="/" id="menu-continue" hidden><span>Continue reading</span><span class="muted small"></span></a>
+        <a href="/">Library</a>
+        <a href="/?view=new">New chapters</a>
+        <a href="/?view=downloads">Downloads</a>
+        <a href="/?view=history">History</a>
+        <hr />
+        <a href="/?view=stats">Reading stats</a>
+        <a href="/?view=sites">Site status</a>
+        <a href="/?view=help">Open on phone &amp; help</a>
+      </nav>
+    </dialog>
+
+    <dialog id="sheet"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

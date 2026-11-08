@@ -1,0 +1,37 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+export const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
+// Cookies saved by `npm run login` (site logins, passed human checks).
+export const LOGINS_FILE = path.join(DATA_DIR, 'logins.json');
+
+// The OS part of Chrome's user-agent; Chrome itself reports these fixed values.
+const OS_UA = {
+  win32: 'Windows NT 10.0; Win64; x64',
+  darwin: 'Macintosh; Intel Mac OS X 10_15_7',
+  linux: 'X11; Linux x86_64',
+};
+
+/**
+ * Your installed Google Chrome, without your normal profile. The Docker image sets
+ * CHROME_CHANNEL=chromium: Playwright's own Chromium, which also exists for ARM Linux.
+ */
+export const launch = ({ headless }) => chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome', headless });
+
+/**
+ * A clean context with only the saved logins. Use one per page load: Cloudflare stores its
+ * verdict on a headless browser in a cookie, so a reused context gets challenged from the
+ * second visit on.
+ */
+export function newContext(browser) {
+  // Normal Chrome's user-agent, not "HeadlessChrome": the hidden browser must look like the
+  // visible one used by `npm run login`, or the cookies from a passed site check stop working.
+  const major = browser.version().split('.')[0];
+  return browser.newContext({
+    userAgent: `Mozilla/5.0 (${OS_UA[process.platform] ?? OS_UA.linux}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
+    bypassCSP: true, // lets us inject Readability into sites with a strict Content-Security-Policy
+    storageState: fs.existsSync(LOGINS_FILE) ? LOGINS_FILE : undefined,
+  });
+}

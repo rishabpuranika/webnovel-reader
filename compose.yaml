@@ -1,0 +1,10 @@
+services:
+  reader:
+    build: .
+    container_name: webnovel-reader
+    restart: unless-stopped # comes back whenever Docker starts, e.g. after you sign in
+    ports:
+      - "127.0.0.1:4100:4100" # this computer only; the phone comes in through `tailscale serve`
+    volumes:
+      - ./data:/app/data # library and logins live on the laptop, so rebuilds keep them
+    shm_size: 1gb # Chrome crashes with Docker's default 64 MB of shared memory
