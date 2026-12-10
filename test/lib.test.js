@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chapterTitle, checkUrl, countNewChapters, isTailscaleUrl, readingStats, dropRepeatedTitle, isJunk, novelOf, novelPage, pickChapterLinks, pickSearchResults, resolveNovel, tidyParagraphs, tocLink } from '../lib.js';
+import { chapterTitle, checkUrl, countNewChapters, isTailscaleUrl, readingStats, dropRepeatedTitle, fillChapterGaps, isJunk, novelOf, novelPage, pickChapterLinks, pickSearchResults, resolveNovel, tidyParagraphs, tocLink } from '../lib.js';
 
 test('novelOf handles the common chapter URL shapes', () => {
   const cases = [
@@ -286,4 +286,27 @@ test('readingStats counts chapters per local day, streaks and reading time', () 
 test('isTailscaleUrl accepts only a bare https *.ts.net origin', () => {
   assert.ok(isTailscaleUrl('https://rupeekits-macbook-pro.tailc7172d.ts.net'));
   for (const bad of ['http://x.ts.net', 'https://x.ts.net/path', 'https://evil.com', 'https://ts.net.evil.com', 'javascript:x']) assert.ok(!isTailscaleUrl(bad), bad);
+});
+
+test('fillChapterGaps: FreeWebNovel ranges the site will not load become "Chapter N" from the URL pattern', () => {
+  const base = 'https://freewebnovel.com/novel/the-world-after-the-fall/chapter-';
+  const shown = [1, 2, 3, 245, 246, 247].map((n) => ({ title: `Chapter ${n}`, url: `${base}${n}`, n }));
+  const all = fillChapterGaps(shown, 247);
+  assert.equal(all.length, 247);
+  assert.deepEqual(all[99], { title: 'Chapter 100', url: `${base}100`, n: 100 });
+  assert.deepEqual(all.map((c) => c.n), Array.from({ length: 247 }, (_, i) => i + 1));
+  assert.equal(all.at(-1).title, 'Chapter 247');
+});
+
+test('fillChapterGaps leaves lists alone when URLs follow no single pattern', () => {
+  const mixed = [
+    { title: 'A', url: 'https://x.com/n/chapter-1', n: 1 },
+    { title: 'B', url: 'https://x.com/n/c-2-the-fight', n: 2 },
+  ];
+  assert.equal(fillChapterGaps(mixed, 50), mixed);
+  const split = [{ title: 'A', url: 'https://x.com/n/chapter-3-02', n: 3 }];
+  assert.equal(fillChapterGaps(split, 50), split);
+  const unnumbered = [{ title: 'A', url: 'https://x.com/n/prologue', n: null }];
+  assert.equal(fillChapterGaps(unnumbered, 50), unnumbered);
+  assert.equal(fillChapterGaps(mixed, 0), mixed);
 });

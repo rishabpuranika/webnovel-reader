@@ -12,6 +12,7 @@ import {
   checkUrl,
   countNewChapters,
   dropRepeatedTitle,
+  fillChapterGaps,
   isPrivateHost,
   isTailscaleUrl,
   novelOf,
@@ -268,6 +269,51 @@ async function search(q, index) {
   }
 }
 
+/**
+ * Lists shown 40 at a time behind a range dropdown ("C.1 - C.40", "C.41 - C.80"…, FreeWebNovel):
+ * pick each range in turn, wait for the list to change, and collect its chapter links. Also
+ * returns the last chapter number the ranges name, for when the site refuses to load them.
+ */
+async function rangePages(page, prefix) {
+  const RANGE = /\d+\s*[-–~]\s*\w*\.?\s*\d+/;
+  const { pages, last } = await page
+    .evaluate((re) => {
+      const sel = [...document.querySelectorAll('select')].find(
+        (s) => s.options.length > 1 && [...s.options].every((o) => new RegExp(re).test(o.textContent)),
+      );
+      if (!sel) return { pages: 0, last: 0 };
+      sel.dataset.readerRange = '1';
+      const last = Math.max(...[...sel.options].flatMap((o) => o.textContent.match(/\d+/g).map(Number)));
+      return { pages: sel.options.length, last };
+    }, RANGE.source)
+    .catch(() => ({ pages: 0, last: 0 }));
+  const links = [];
+  const chapterHrefs = (p) => [...document.links].filter((a) => a.pathname.startsWith(p)).map((a) => a.href).join(' ');
+  for (let i = 0; i < Math.min(pages, 150); i++) {
+    const before = await page.evaluate(chapterHrefs, prefix).catch(() => null);
+    const picked = await page
+      .evaluate((i) => {
+        const sel = document.querySelector('select[data-reader-range]');
+        if (!sel || sel.selectedIndex === i) return false;
+        sel.selectedIndex = i;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }, i)
+      .catch(() => false);
+    if (picked) {
+      const changed = await page
+        // Done when a chapter link that wasn't there before shows up.
+        .waitForFunction(([p, b]) => [...document.links].some((a) => a.pathname.startsWith(p) && !b.includes(a.href)), [prefix, `${before} `], {
+          timeout: 5000,
+        })
+        .then(() => true, () => false);
+      if (!changed) break; // the site refused (Cloudflare) or stopped answering: keep what we have
+    }
+    links.push(...(await page.evaluate(() => [...document.links].map((a) => ({ href: a.href, text: a.innerText }))).catch(() => [])));
+  }
+  return { links, last };
+}
+
 async function novel(url) {
   const { novelUrl, novelTitle } = novelPage(url);
   const prefix = `${new URL(novelUrl).pathname}/`;
@@ -301,8 +347,10 @@ async function novel(url) {
       await page.waitForFunction(settled, null, { polling: 1000, timeout: 10000 }).catch(() => {});
       links = links.concat(await allLinks(page).catch(() => []));
     }
-    // shortcut: only the first page of a paginated chapter list; Next in the reader covers the rest.
-    return { novelUrl, novelTitle: h1 && h1.length < 150 ? h1 : novelTitle, chapters: pickChapterLinks(links, novelUrl) };
+    const ranges = await rangePages(page, prefix);
+    const chapters = fillChapterGaps(pickChapterLinks(links.concat(ranges.links), novelUrl), ranges.last);
+    // shortcut: lists split across separate page URLs (?page=2 links) still show only the first page.
+    return { novelUrl, novelTitle: h1 && h1.length < 150 ? h1 : novelTitle, chapters };
   } finally {
     await closePage(page);
   }

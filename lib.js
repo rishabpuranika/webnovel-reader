@@ -177,6 +177,26 @@ export function pickChapterLinks(links, novelUrl) {
 }
 
 /**
+ * Add the chapters a list leaves out, up to `last`, when every chapter URL is the same template
+ * with its number in it (".../chapter-12"). For lists split across a dropdown the site won't load
+ * for the hidden browser (FreeWebNovel answers with a Cloudflare check). Otherwise unchanged.
+ */
+export function fillChapterGaps(chapters, last) {
+  if (!(last > 0) || last > 20000 || !chapters.length || chapters.some((c) => !Number.isInteger(c.n))) return chapters;
+  let template = null;
+  for (const c of chapters) {
+    const m = c.url.match(new RegExp(`^(.*\\D)${c.n}(\\D*)$`));
+    const t = m && `${m[1]}\0${m[2]}`;
+    if (!t || (template && t !== template)) return chapters;
+    template = t;
+  }
+  const have = new Set(chapters.map((c) => c.n));
+  const out = [...chapters];
+  for (let n = 1; n <= last; n++) if (!have.has(n)) out.push({ title: `Chapter ${n}`, url: template.replace('\0', n), n });
+  return out.sort((a, b) => a.n - b.n);
+}
+
+/**
  * The link to a novel's separate chapter-list page: NovelFire "<novel>/chapters", or WebNovel's
  * "/book/<id>/catalog", which uses the novel's numeric id instead of its "<slug>_<id>" path.
  */
