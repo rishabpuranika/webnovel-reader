@@ -270,12 +270,20 @@ async function search(q, index) {
 }
 
 /**
- * Lists shown 40 at a time behind a range dropdown ("C.1 - C.40", "C.41 - C.80"…, FreeWebNovel):
- * pick each range in turn, wait for the list to change, and collect its chapter links. Also
- * returns the last chapter number the ranges name, for when the site refuses to load them.
+ * Lists shown 40 at a time behind a range dropdown ("C.1 - C.40", "C.41 - C.80"…, FreeWebNovel).
+ * Picks the second range to see which request the page makes for it, then makes that request for
+ * every page itself, each in a fresh context: Cloudflare challenges a headless browser from its
+ * second request in a context on, which is what the page's own request always is. Also returns
+ * the last chapter number the ranges name, for fillChapterGaps when the site refuses anyway.
  */
-async function rangePages(page, prefix) {
+// The pages fetched so far for each novel ({links, last, size}). Lists only grow at the end, so a
+// later visit fetches only the pages past what's here: a 7,000-chapter list costs ~30 s once
+// (mostly waiting out the site's rate limit), not every time. Kept until the server restarts.
+const rangeCache = new Map();
+
+async function rangePages(page, key) {
   const RANGE = /\d+\s*[-–~]\s*\w*\.?\s*\d+/;
+  const none = { links: [], last: 0 };
   const { pages, last } = await page
     .evaluate((re) => {
       const sel = [...document.querySelectorAll('select')].find(
@@ -286,32 +294,109 @@ async function rangePages(page, prefix) {
       const last = Math.max(...[...sel.options].flatMap((o) => o.textContent.match(/\d+/g).map(Number)));
       return { pages: sel.options.length, last };
     }, RANGE.source)
-    .catch(() => ({ pages: 0, last: 0 }));
-  const links = [];
-  const chapterHrefs = (p) => [...document.links].filter((a) => a.pathname.startsWith(p)).map((a) => a.href).join(' ');
-  for (let i = 0; i < Math.min(pages, 150); i++) {
-    const before = await page.evaluate(chapterHrefs, prefix).catch(() => null);
-    const picked = await page
-      .evaluate((i) => {
-        const sel = document.querySelector('select[data-reader-range]');
-        if (!sel || sel.selectedIndex === i) return false;
-        sel.selectedIndex = i;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
-      }, i)
-      .catch(() => false);
-    if (picked) {
-      const changed = await page
-        // Done when a chapter link that wasn't there before shows up.
-        .waitForFunction(([p, b]) => [...document.links].some((a) => a.pathname.startsWith(p) && !b.includes(a.href)), [prefix, `${before} `], {
-          timeout: 5000,
-        })
-        .then(() => true, () => false);
-      if (!changed) break; // the site refused (Cloudflare) or stopped answering: keep what we have
+    .catch(() => none);
+  if (!pages) return none;
+  const known = rangeCache.get(key);
+  if (known && known.last >= last) return { links: known.links, last };
+
+  const asked = page.waitForRequest((r) => ['xhr', 'fetch', 'document'].includes(r.resourceType()), { timeout: 5000 }).catch(() => null);
+  await page
+    .evaluate(() => {
+      const sel = document.querySelector('select[data-reader-range]');
+      sel.selectedIndex = 1;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })
+    .catch(() => {});
+  const request = await asked;
+  if (!request) return { links: [], last };
+  const u = new URL(request.url());
+  const keys = [...u.searchParams.keys()];
+  const pageKey = keys.find((k) => /^(page|p|pg|pageno)$/i.test(k) && u.searchParams.get(k) === '2');
+  if (!pageKey || u.hostname !== new URL(page.url()).hostname) return { links: [], last };
+  // Ask for big pages where the site takes a size (FreeWebNovel allows up to 200).
+  const sizeKey = keys.find((k) => /^(page_?size|per_?page|limit|size)$/i.test(k));
+  if (sizeKey) u.searchParams.set(sizeKey, '200');
+  const size = sizeKey ? 200 : Math.ceil(last / pages);
+  const count = Math.min(Math.ceil(last / size), 300);
+
+  // One page of the list. On "429 Too Many Requests" (FreeWebNovel allows ~16 quick requests),
+  // wait as long as the site asks, a few times.
+  const fetchPage = async (n, tries = 5) => {
+    const at = new URL(u);
+    at.searchParams.set(pageKey, String(n));
+    const p = await newPage();
+    try {
+      const res = await p.goto(at.href, { waitUntil: 'domcontentloaded', timeout: 20000 });
+      if (res?.status() === 429 && tries > 1) {
+        await closePage(p);
+        const wait = Math.min(Number(res.headers()['retry-after']) || 3, 15);
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        return fetchPage(n, tries - 1);
+      }
+      if (!res?.ok()) return [];
+      // The answer is HTML, or JSON with the list's HTML inside (FreeWebNovel: {html, totalPage…}).
+      return await page.evaluate(
+        ([text, base]) => {
+          let htmls = [text];
+          try {
+            const found = [];
+            const walk = (v) => (typeof v === 'string' ? v.includes('<a') && found.push(v) : v && typeof v === 'object' && Object.values(v).forEach(walk));
+            walk(JSON.parse(text));
+            htmls = found;
+          } catch {}
+          return htmls.flatMap((h) => {
+            const doc = new DOMParser().parseFromString(h, 'text/html');
+            const b = doc.createElement('base');
+            b.href = base;
+            doc.head.append(b);
+            return [...doc.querySelectorAll('a[href]')].map((a) => ({ href: a.href, text: a.textContent.trim() }));
+          });
+        },
+        [await res.text(), at.href],
+      );
+    } catch {
+      return [];
+    } finally {
+      await closePage(p);
     }
-    links.push(...(await page.evaluate(() => [...document.links].map((a) => ({ href: a.href, text: a.innerText }))).catch(() => [])));
-  }
+  };
+  // Known pages are reused; the last known one is fetched again, since it may have been part-full.
+  const reuse = known?.size === size;
+  const links = reuse ? [...known.links] : [];
+  let next = reuse ? Math.max(1, Math.ceil(known.last / size)) : 1;
+  let complete = true;
+  // A few at a time: a 7,000-chapter novel is ~37 pages, and a big burst looks like a bot.
+  await Promise.all(
+    Array.from({ length: Math.min(3, count) }, async () => {
+      while (next <= count) {
+        const got = await fetchPage(next++);
+        if (!got.length) complete = false;
+        links.push(...got);
+      }
+    }),
+  );
+  // Only a list with no missing pages is worth keeping; otherwise try again next time.
+  if (complete) rangeCache.set(key, { links, last, size });
+  if (rangeCache.size > 50) rangeCache.delete(rangeCache.keys().next().value);
   return { links, last };
+}
+
+// Long lists take a few seconds (FreeWebNovel: ~37 pages for 7,000 chapters), and the contents
+// get opened again and again while reading: keep each list for a while.
+const novels = new Map();
+const NOVEL_TTL = 15 * 60 * 1000;
+
+function novelCached(url) {
+  const key = novelPage(url).novelUrl;
+  const hit = novels.get(key);
+  if (hit && Date.now() - hit.at < NOVEL_TTL) return hit.p;
+  const p = oneAtATime(url, () => novel(url));
+  novels.set(key, { p, at: Date.now() });
+  // Forget failures and empty lists (a site's error page), so the next visit tries again.
+  const forget = () => novels.get(key)?.p === p && novels.delete(key);
+  p.then((n) => n.chapters.length || forget(), forget);
+  if (novels.size > 30) novels.delete(novels.keys().next().value);
+  return p;
 }
 
 async function novel(url) {
@@ -347,7 +432,7 @@ async function novel(url) {
       await page.waitForFunction(settled, null, { polling: 1000, timeout: 10000 }).catch(() => {});
       links = links.concat(await allLinks(page).catch(() => []));
     }
-    const ranges = await rangePages(page, prefix);
+    const ranges = await rangePages(page, novelUrl);
     const chapters = fillChapterGaps(pickChapterLinks(links.concat(ranges.links), novelUrl), ranges.last);
     // shortcut: lists split across separate page URLs (?page=2 links) still show only the first page.
     return { novelUrl, novelTitle: h1 && h1.length < 150 ? h1 : novelTitle, chapters };
@@ -539,7 +624,7 @@ async function handle(req, res) {
     const index = Number(q('source'));
     return send(res, 200, await oneAtATime(SOURCES[index]?.search, () => search(q('q'), index)));
   }
-  if (req.method === 'GET' && pathname === '/api/novel') return send(res, 200, await oneAtATime(q('url'), () => novel(q('url'))));
+  if (req.method === 'GET' && pathname === '/api/novel') return send(res, 200, await novelCached(q('url')));
   if (req.method === 'GET' && (pathname === '/api/library' || pathname === '/api/updates')) {
     if (pathname === '/api/updates') await checkUpdates(CHECK_MAX_AGE); // slow: opens chapter pages
     return send(res, 200, Object.values(library).sort((a, b) => b.updatedAt - a.updatedAt));
