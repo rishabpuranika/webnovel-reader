@@ -9,3 +9,17 @@ services:
     volumes:
       - ./data:/app/data # library and logins live on the laptop, so rebuilds keep them
     shm_size: 1gb # Chrome crashes with Docker's default 64 MB of shared memory
+    # The browser in here opens untrusted pages, so the container gets as little as possible:
+    read_only: true # nothing outside data/ and /tmp can be written
+    tmpfs:
+      - /tmp
+      - /home/node
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_CHROOT # only for Chrome's sandbox, which shuts each page into an empty folder; the app itself runs as a plain user and never holds it
+    security_opt:
+      - no-new-privileges:true
+      # Playwright's profile (utils/docker/seccomp_profile.json, v1.64.1): Docker's default list plus
+      # the calls Chrome needs for its own sandbox, which browser.js turns on.
+      - seccomp=./seccomp_profile.json

@@ -109,6 +109,32 @@ This opens a normal Chrome window. Log in or pass the check, then press Enter in
 The cookies are saved to `data/logins.json` and used for every page after that. The reader never
 solves CAPTCHAs itself; if a site keeps asking, use "Open original".
 
+## Safety
+
+Novel sites are untrusted pages, so the reader keeps them away from your devices:
+
+- Your phone and laptop never load the site itself, only the chapter as plain text. "Open original"
+  is the exception: that opens the real site in your browser.
+- The site's code runs only in the hidden browser, with Chrome's own sandbox on: every page runs in
+  a separate process with its own user, process and network space.
+- In Docker the container also gets as little as possible: it runs as a plain user, everything is
+  read-only except `data/` and `/tmp`, it can't gain privileges, and it keeps only the one permission
+  Chrome's sandbox needs (`SYS_CHROOT`). `seccomp_profile.json` is Playwright's own security profile for
+  running Chrome in Docker on untrusted sites.
+- Docker is the safer way to run it. With `npm start` the sandbox is on too, but the server runs as
+  your own user.
+
+**Keep the hidden browser up to date** (browser updates are the security fixes). With Docker, its
+Chromium is the one that comes with the installed Playwright version, so every month or so:
+
+```bash
+npm install playwright-core@latest
+```
+
+Then get the matching `seccomp_profile.json` from Playwright's repository (`utils/docker/` at the new
+version's tag) and double-click `start-mac.command` (or run `docker compose up -d --build`) to rebuild.
+With `npm start`, the reader uses your installed Google Chrome, which updates itself.
+
 ## Notes
 
 - Sites change their layouts and domains. If a site stops showing up in search, fix its URL in

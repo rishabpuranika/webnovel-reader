@@ -18,7 +18,11 @@ const OS_UA = {
  * Your installed Google Chrome, without your normal profile. The Docker image sets
  * CHROME_CHANNEL=chromium: Playwright's own Chromium, which also exists for ARM Linux.
  */
-export const launch = ({ headless }) => chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome', headless });
+// chromiumSandbox: Chrome's own sandbox, which Playwright leaves off unless asked. Novel sites are
+// untrusted pages; with it on, a Chrome bug lands in a locked-down renderer, not in this process's
+// user account. In Docker it needs seccomp_profile.json (see compose.yaml).
+export const launch = ({ headless }) =>
+  chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome', headless, chromiumSandbox: true });
 
 /**
  * A clean context with only the saved logins. Use one per page load: Cloudflare stores its
