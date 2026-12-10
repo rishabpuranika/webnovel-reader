@@ -181,6 +181,11 @@ body:not([data-view='reader']) #dl {
 .btn.danger {
   color: var(--danger);
 }
+/* On/off buttons ("✓ In library"): still a bordered button when on, with an accent outline. */
+.btn.toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .btn.wide {
   width: 100%;
   margin-top: 8px;

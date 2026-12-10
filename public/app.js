@@ -126,6 +126,41 @@ function saveProgress(entry) {
   sendPending();
 }
 
+/** Take a novel out of the library on every device, with its progress and offline copy. */
+async function removeNovel(novelUrl) {
+  await api(`/api/library?novel=${enc(novelUrl)}`, { method: 'DELETE' });
+  delete pending[novelUrl];
+  store('pending', pending);
+  if (canOffline) await removeOffline(novelUrl);
+}
+
+/** "+ Add to library" / "✓ In library": one button that stays a button, and undoes itself. */
+function libraryToggle(novel, inLibrary) {
+  const btn = h('button', { class: 'btn toggle' });
+  const set = (on) => {
+    btn.setAttribute('aria-pressed', String(on));
+    btn.replaceChildren(on ? '✓ In library' : '+ Add to library');
+    btn.title = on ? 'In your library. Tap to remove.' : '';
+  };
+  btn.addEventListener('click', async () => {
+    if (btn.getAttribute('aria-pressed') === 'false') {
+      saveProgress({ novelUrl: novel.novelUrl, novelTitle: novel.novelTitle });
+      set(true);
+      return toast('Added to your library');
+    }
+    if (!confirm(`Remove "${novel.novelTitle}" from your library on all devices? Your reading position is lost.`)) return;
+    try {
+      await removeNovel(novel.novelUrl);
+      set(false);
+      toast('Removed from your library');
+    } catch (e) {
+      toast(e.message);
+    }
+  });
+  set(inLibrary);
+  return btn;
+}
+
 async function sendPending() {
   if (sending) return;
   sending = true;
@@ -410,10 +445,7 @@ function libraryItem(entry) {
           onclick: async () => {
             if (!confirm(`Remove "${entry.novelTitle}" from your library on all devices?`)) return;
             try {
-              await api(`/api/library?novel=${enc(entry.novelUrl)}`, { method: 'DELETE' });
-              delete pending[entry.novelUrl];
-              store('pending', pending);
-              if (canOffline) await removeOffline(entry.novelUrl);
+              await removeNovel(entry.novelUrl);
               li.remove();
             } catch (e) {
               toast(e.message);
@@ -543,18 +575,7 @@ async function showNovel(url, live) {
         { class: 'actions' },
         entry?.chapterUrl && h('a', { class: 'btn primary', href: readHref(entry.chapterUrl, entry.scroll) }, 'Continue'),
         first && h('a', { class: `btn ${entry?.chapterUrl ? '' : 'primary'}`, href: readHref(first.url) }, 'Start from first'),
-        !entry &&
-          h(
-            'button',
-            {
-              class: 'btn',
-              onclick: (e) => {
-                saveProgress({ novelUrl: data.novelUrl, novelTitle: data.novelTitle });
-                e.target.replaceWith(h('span', { class: 'muted small' }, 'In your library'));
-              },
-            },
-            'Add to library',
-          ),
+        libraryToggle(data, !!entry),
         h('a', { class: 'btn quiet', href: safeHref(url), target: '_blank', rel: 'noopener noreferrer' }, 'Open original'),
       ),
       data.chapters.length
