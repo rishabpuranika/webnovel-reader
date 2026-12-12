@@ -76,7 +76,7 @@ function ago(ts) {
 
 // ---------- display settings (per device) ----------
 
-const DEFAULTS = { theme: 'dark', size: 19, spacing: 1.7, width: 68, font: 'serif', endless: true };
+const DEFAULTS = { theme: 'dark', size: 19, spacing: 1.7, width: 68, font: 'serif', endless: true, ahead: 30 };
 const settings = { ...DEFAULTS, ...load('settings', {}) };
 
 function applySettings() {
@@ -298,6 +298,70 @@ async function removeOffline(novelUrl) {
   delete offline[novelUrl];
   store('offline', offline);
 }
+
+// ---------- keep chapters downloaded ahead ----------
+// Whenever the computer answers, save the next `settings.ahead` chapters after your place in each
+// library novel on this device, so reading doesn't run out while the computer is off. Quiet: no
+// toasts while it runs, and a site that's down is simply tried again next time.
+
+const AHEAD_EVERY = 20 * 60 * 1000; // at most this often, unless forced
+let aheadRunning = false;
+
+async function keepAhead(force = false) {
+  const n = settings.ahead;
+  if (!canOffline || !n || aheadRunning || downloading || !navigator.onLine) return;
+  if (!force && Date.now() - load('aheadAt', 0) < AHEAD_EVERY) return;
+  aheadRunning = true;
+  let added = 0;
+  try {
+    const entries = await api('/api/library'); // throws when the computer is off: try again later
+    store('aheadAt', Date.now());
+    const cache = await caches.open('chapters');
+    for (const entry of entries) {
+      if (downloading) break; // a download you started takes over
+      if (entry.chapterUrl) added += await fillAhead(cache, entry, n).catch(() => 0);
+    }
+  } catch {
+  } finally {
+    aheadRunning = false;
+  }
+  if (added) toast(`Saved ${added} new chapter${added === 1 ? '' : 's'} for offline reading`);
+}
+
+/** Make sure the chapter you're on and the `n` after it are saved. Returns how many were new. */
+async function fillAhead(cache, entry, n) {
+  const saved = new Set(offline[entry.novelUrl] ?? []);
+  const seen = new Set(); // Next links that loop back must not run forever
+  let added = 0;
+  let url = entry.chapterUrl;
+  for (let i = 0; url && i <= n && !seen.has(url) && !downloading; i++) {
+    seen.add(url);
+    let chapter = await (await cache.match(chapterPath(url)))?.json().catch(() => null);
+    // Not saved yet, or saved as the latest chapter (no Next then): ask the computer.
+    if (!chapter?.next) {
+      const res = await fetch(chapterPath(url));
+      if (!res.ok) break;
+      const fresh = await res.clone().json();
+      if (!chapter || fresh.next) {
+        await cache.put(chapterPath(url), res.clone());
+        if (fresh.url !== url) await cache.put(chapterPath(fresh.url), res); // the library stores the final URL
+        if (!chapter) added++;
+      }
+      chapter = fresh;
+    }
+    saved.add(url);
+    if (chapter.url) saved.add(chapter.url);
+    offline[entry.novelUrl] = [...saved];
+    store('offline', offline);
+    url = chapter.next;
+  }
+  return added;
+}
+
+// Start a few seconds after opening the app, so the page you opened loads first.
+setTimeout(keepAhead, 5000);
+addEventListener('online', () => setTimeout(keepAhead, 5000));
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && setTimeout(keepAhead, 5000));
 
 // ---------- router ----------
 
@@ -654,9 +718,30 @@ async function showDownloads(live) {
       ),
     );
   });
+  const ahead = h(
+    'select',
+    {
+      'aria-label': 'Chapters to keep downloaded ahead',
+      onchange: () => {
+        settings.ahead = Number(ahead.value);
+        store('settings', settings);
+        if (settings.ahead) {
+          toast(`Downloading the next ${settings.ahead} chapters of each novel in the background`);
+          keepAhead(true);
+        }
+      },
+    },
+    [0, 10, 30, 50, 100].map((n) => h('option', { value: n, selected: n === settings.ahead }, n ? `Next ${n} chapters` : 'Off')),
+  );
   view.replaceChildren(
     pageView(
       h('h1', {}, 'Downloads'),
+      h('label', { class: 'row' }, 'Keep downloaded ahead', ahead),
+      h(
+        'p',
+        { class: 'muted small' },
+        'Whenever this device can reach the computer, it saves the chapters after your place in every library novel, so you can keep reading while the computer is off.',
+      ),
       rows.length > 0 && used > 0 && h('p', { class: 'muted small' }, `The reader uses ${mb(used)} on this device.`),
       h('ul', { class: 'library' }, rows.length ? rows : h('li', { class: 'muted' }, 'Nothing saved yet. In the reader, tap ⬇ to save chapters for reading without signal.')),
     ),
