@@ -14,6 +14,32 @@ export const SOURCES = [
 
 export const searchUrl = (source, q) => source.search.replace('{q}', encodeURIComponent(q));
 
+/**
+ * A site's search template from the address of its results page for the word "test"
+ * ("https://x.com/search?q=test" → "https://x.com/search?q={q}"), or one already holding {q}.
+ * Null when the address has neither.
+ */
+export function searchTemplate(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (raw.includes('{q}')) return raw;
+  for (const [k, v] of u.searchParams) {
+    if (v.toLowerCase() !== 'test') continue;
+    u.searchParams.set(k, 'READERQUERY');
+    return u.href.replace('READERQUERY', '{q}');
+  }
+  const segs = u.pathname.split('/');
+  const i = segs.findIndex((s) => s.toLowerCase() === 'test');
+  if (i < 0) return null;
+  segs[i] = 'READERQUERY';
+  u.pathname = segs.join('/');
+  return u.href.replace('READERQUERY', '{q}');
+}
+
 // A path segment that names a chapter: "chapter", "chapter-12", "mw-chapter-1", "ch_5", "episode-3".
 const CHAPTER_SEG = /^chapter$|chap(ter)?[-_ ]?\d|^ch[-_.]?\d|^ep(isode)?[-_]?\d/i;
 

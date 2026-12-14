@@ -530,10 +530,10 @@ async function searchSources(q, box) {
     return box.replaceChildren(h('p', { class: 'muted' }, e.message));
   }
   box.replaceChildren(
-    ...sources.map((name, i) => {
+    ...sources.map(({ name }) => {
       const status = h('span', { class: 'muted small' }, 'searching…');
       const ul = h('ul', { class: 'hits' });
-      api(`/api/search?q=${enc(q)}&source=${i}`)
+      api(`/api/search?q=${enc(q)}&source=${enc(name)}`)
         .then((hits) => {
           status.textContent = hits.length ? '' : 'no results';
           ul.append(...hits.map((r) => h('li', {}, h('a', { href: novelHref(r.url) }, r.title))));
@@ -878,12 +878,78 @@ async function showSites(live, fresh = false) {
               site.state === 'check' &&
                 h('div', { class: 'muted small' }, 'On the computer running the reader: ', h('code', {}, `npm run login -- ${site.url}`)),
               site.state === 'down' && h('div', { class: 'muted small', title: site.message }, 'The site may be down, or blocking the reader.'),
+              site.custom && h('div', { class: 'muted small' }, 'Added by you · searched with the others'),
             ),
+            site.custom &&
+              h(
+                'button',
+                {
+                  class: 'btn quiet',
+                  'aria-label': `Remove ${site.name}`,
+                  onclick: async () => {
+                    if (!confirm(`Stop searching ${site.name}? Novels from it stay in your library.`)) return;
+                    try {
+                      await api(`/api/sites?name=${enc(site.name)}`, { method: 'DELETE' });
+                      sources = null;
+                      toast(`${site.name} removed`);
+                      showSites(live);
+                    } catch (e) {
+                      toast(e.message);
+                    }
+                  },
+                },
+                'Remove',
+              ),
           ),
         ),
       ),
-      h('p', { class: 'muted small' }, `Checked ${ago(r.checkedAt)}. `, h('button', { class: 'btn quiet', onclick: () => showSites(live, true) }, 'Check again')),
+      h('p', { class: 'muted small checked' }, `Checked ${ago(r.checkedAt)}. `, h('button', { class: 'btn quiet', onclick: () => showSites(live, true) }, 'Check again')),
+      addSiteForm(live),
     ),
+  );
+}
+
+/** "Add a site": its address, or the address of its results page for the word "test". */
+function addSiteForm(live) {
+  const url = h('input', { type: 'url', name: 'url', required: true, placeholder: 'https://… site or search results link', autocomplete: 'off' });
+  const name = h('input', { type: 'text', name: 'name', maxlength: 40, placeholder: 'Name (optional)', autocomplete: 'off' });
+  const submit = h('button', { class: 'btn primary' }, 'Add site');
+  const hint = h('p', { class: 'muted small' });
+  return h(
+    'form',
+    {
+      class: 'add-site',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        submit.disabled = true;
+        hint.textContent = 'Looking for the site’s search… this can take a few seconds.';
+        try {
+          const site = await api('/api/sites', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ url: url.value, name: name.value }),
+          });
+          sources = null;
+          toast(`${site.name} added: it's searched with the others now`);
+          showSites(live, true);
+        } catch (err) {
+          hint.textContent = err.message;
+          submit.disabled = false;
+        }
+      },
+    },
+    h('h2', {}, 'Add a site'),
+    h(
+      'p',
+      { class: 'muted small' },
+      'Paste the site’s address. If its search box can’t be found, search the site for the word ',
+      h('code', {}, 'test'),
+      ' and paste the address of the results page instead.',
+    ),
+    url,
+    name,
+    submit,
+    hint,
   );
 }
 

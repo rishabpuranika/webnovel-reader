@@ -21,6 +21,7 @@ import {
   pickSearchResults,
   readingStats,
   resolveNovel,
+  searchTemplate,
   searchUrl,
   tidyParagraphs,
   tocLink,
@@ -31,6 +32,7 @@ const PORT = Number(process.env.PORT ?? 4100);
 const HOST = process.env.HOST ?? '127.0.0.1';
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const LIBRARY_FILE = path.join(DATA_DIR, 'library.json');
+const SITES_FILE = path.join(DATA_DIR, 'sites.json'); // sites added in the app: [{name, url, search}]
 const HISTORY_FILE = path.join(DATA_DIR, 'history.jsonl'); // one line per chapter opened
 const PHONE_URL_FILE = path.join(DATA_DIR, 'phone-url');
 const READABILITY = createRequire(import.meta.url).resolve('@mozilla/readability/Readability.js');
@@ -256,8 +258,87 @@ async function allLinks(page) {
   }, served);
 }
 
-async function search(q, index) {
-  const source = SOURCES[index];
+// ---------- sites added in the app (searched and status-checked like the built-in ones) ----------
+
+let userSites = [];
+try {
+  userSites = JSON.parse(fs.readFileSync(SITES_FILE, 'utf8')).filter((s) => s?.name && searchTemplate(s.search));
+} catch (e) {
+  if (e.code !== 'ENOENT') console.error(`${SITES_FILE} is unreadable (${e.message}); starting with no added sites.`);
+}
+
+const allSources = () => [...SOURCES, ...userSites.map((s) => ({ ...s, custom: true }))];
+const findSource = (name) => allSources().find((s) => s.name.toLowerCase() === String(name).toLowerCase());
+
+function saveSites() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = `${SITES_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(userSites, null, 2));
+  fs.renameSync(tmp, SITES_FILE);
+  status = null; // the status page lists the sites
+}
+
+/**
+ * Add a site from a link the user pasted: a results page for "test" (or a template with {q}),
+ * or the site itself, whose search box is then looked for on the page.
+ */
+async function addSite({ url, name } = {}) {
+  let href;
+  try {
+    href = checkUrl(String(url ?? '').trim());
+  } catch (e) {
+    throw new HttpError(400, e.message);
+  }
+  let search = searchTemplate(href);
+  if (!search) {
+    const page = await oneAtATime(href, () => openPage(href, textLongerThan, 500));
+    try {
+      // A GET form with a text box: its address, its other fields, and the box as {q}.
+      const found = await page.evaluate(() => {
+        for (const form of document.forms) {
+          if ((form.method || 'get').toLowerCase() !== 'get') continue;
+          const box = form.querySelector('input[type=search][name], input[type=text][name], input:not([type])[name]');
+          if (!box) continue;
+          const u = new URL(form.getAttribute('action') || location.href, location.href);
+          u.search = '';
+          for (const el of form.querySelectorAll('input[type=hidden][name]')) u.searchParams.set(el.name, el.value);
+          u.searchParams.set(box.name, 'READERQUERY');
+          return u.href;
+        }
+        return null;
+      });
+      if (found) search = found.replace('READERQUERY', '{q}');
+    } finally {
+      await closePage(page);
+    }
+  }
+  if (!search || !searchTemplate(search)) {
+    throw new HttpError(400, "Couldn't find a search box on that site. Search the site for the word test, then paste the address of the results page.");
+  }
+  try {
+    checkUrl(searchUrl({ search }, 'test'));
+  } catch (e) {
+    throw new HttpError(400, e.message);
+  }
+  const host = new URL(search).hostname.replace(/^www\./, '');
+  const site = { name: String(name ?? '').trim().slice(0, 40) || host, url: href, search };
+  if (findSource(site.name)) throw new HttpError(409, `There's already a site called ${site.name}.`);
+  if (allSources().some((s) => new URL(s.search).hostname.replace(/^www\./, '') === host)) {
+    throw new HttpError(409, `${host} is already searched.`);
+  }
+  userSites.push(site);
+  saveSites();
+  return site;
+}
+
+function removeSite(name) {
+  const before = userSites.length;
+  userSites = userSites.filter((s) => s.name.toLowerCase() !== String(name).toLowerCase());
+  if (userSites.length === before) throw new HttpError(404, 'No added site by that name (built-in sites stay).');
+  saveSites();
+}
+
+async function search(q, source) {
   if (!source) throw new HttpError(404, 'Unknown source.');
   const word = q.toLowerCase().split(/\s+/).find(Boolean) ?? '';
   const hasResult = (w) => [...document.links].some((a) => a.textContent.toLowerCase().includes(w));
@@ -544,7 +625,11 @@ setInterval(() => checkUpdates(CHECK_INTERVAL - 5 * 60 * 1000), CHECK_INTERVAL).
 
 // ---------- site status ----------
 
-const STATUS_SITES = [...SOURCES.map((s) => ({ name: s.name, url: new URL(s.search).origin })), { name: 'Wuxiaworld', url: 'https://www.wuxiaworld.com' }];
+// Every searched site (added ones at the address they were added with), plus Wuxiaworld.
+const statusSites = () => [
+  ...allSources().map((s) => ({ name: s.name, url: s.url ?? new URL(s.search).origin, ...(s.custom && { custom: true }) })),
+  { name: 'Wuxiaworld', url: 'https://www.wuxiaworld.com' },
+];
 const STATUS_MAX_AGE = 10 * 60 * 1000;
 let status = null; // { at, promise }
 
@@ -560,9 +645,10 @@ function siteStatus(fresh) {
         return { ...site, state: e.extra?.blocked ? 'check' : 'down', message: e.message };
       }
     };
-    status = { at: Date.now(), promise: Promise.all(STATUS_SITES.map(check)) };
+    status = { at: Date.now(), promise: Promise.all(statusSites().map(check)) };
   }
-  return status.promise.then((sites) => ({ checkedAt: status.at, sites }));
+  const { at, promise } = status;
+  return promise.then((sites) => ({ checkedAt: at, sites }));
 }
 
 // ---------- phone address (Help page) ----------
@@ -619,11 +705,16 @@ async function handle(req, res) {
     if (chapter.next) getChapter(chapter.next).catch(() => {}); // prefetch so Next feels instant
     return send(res, 200, chapter);
   }
-  if (req.method === 'GET' && pathname === '/api/sources') return send(res, 200, SOURCES.map((s) => s.name));
-  if (req.method === 'GET' && pathname === '/api/search') {
-    const index = Number(q('source'));
-    return send(res, 200, await oneAtATime(SOURCES[index]?.search, () => search(q('q'), index)));
+  if (req.method === 'GET' && pathname === '/api/sources') {
+    return send(res, 200, allSources().map((s) => ({ name: s.name, ...(s.custom && { custom: true }) })));
   }
+  if (req.method === 'GET' && pathname === '/api/search') {
+    const source = findSource(q('source'));
+    if (!source) throw new HttpError(404, 'Unknown source.');
+    return send(res, 200, await oneAtATime(source.search, () => search(q('q'), source)));
+  }
+  if (req.method === 'POST' && pathname === '/api/sites') return send(res, 200, await addSite(await readJson(req)));
+  if (req.method === 'DELETE' && pathname === '/api/sites') return send(res, 200, (removeSite(q('name')), { ok: true }));
   if (req.method === 'GET' && pathname === '/api/novel') return send(res, 200, await novelCached(q('url')));
   if (req.method === 'GET' && (pathname === '/api/library' || pathname === '/api/updates')) {
     if (pathname === '/api/updates') await checkUpdates(CHECK_MAX_AGE); // slow: opens chapter pages

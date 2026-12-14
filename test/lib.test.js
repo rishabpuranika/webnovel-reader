@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chapterTitle, checkUrl, countNewChapters, isTailscaleUrl, readingStats, dropRepeatedTitle, fillChapterGaps, isJunk, novelOf, novelPage, pickChapterLinks, pickSearchResults, resolveNovel, tidyParagraphs, tocLink } from '../lib.js';
+import { chapterTitle, checkUrl, countNewChapters, isTailscaleUrl, readingStats, dropRepeatedTitle, fillChapterGaps, isJunk, searchTemplate, searchUrl, novelOf, novelPage, pickChapterLinks, pickSearchResults, resolveNovel, tidyParagraphs, tocLink } from '../lib.js';
 
 test('novelOf handles the common chapter URL shapes', () => {
   const cases = [
@@ -309,4 +309,16 @@ test('fillChapterGaps leaves lists alone when URLs follow no single pattern', ()
   const unnumbered = [{ title: 'A', url: 'https://x.com/n/prologue', n: null }];
   assert.equal(fillChapterGaps(unnumbered, 50), unnumbered);
   assert.equal(fillChapterGaps(mixed, 0), mixed);
+});
+
+test('searchTemplate turns a results link for "test" into a search template', () => {
+  assert.equal(searchTemplate('https://asurascans.com/browse/novels?q=test'), 'https://asurascans.com/browse/novels?q={q}');
+  assert.equal(searchTemplate('https://x.com/search?type=novel&keyword=TEST&page=1'), 'https://x.com/search?type=novel&keyword={q}&page=1');
+  assert.equal(searchTemplate('https://x.com/search/test/'), 'https://x.com/search/{q}/');
+  assert.equal(searchTemplate('https://x.com/find?q={q}'), 'https://x.com/find?q={q}');
+  assert.equal(searchTemplate('https://x.com/novels'), null);
+  assert.equal(searchTemplate('https://x.com/search?q=testing'), null);
+  assert.equal(searchTemplate('not a url'), null);
+  const t = searchTemplate('https://asurascans.com/browse/novels?q=test');
+  assert.equal(searchUrl({ search: t }, 'shadow slave'), 'https://asurascans.com/browse/novels?q=shadow%20slave');
 });

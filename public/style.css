@@ -661,6 +661,41 @@ dialog.drawer {
 .status.check .dot::after { content: '!'; }
 .status.down .dot { background: var(--bad); }
 .status.down .dot::after { content: '✕'; }
+.status > div {
+  flex: 1;
+  min-width: 0;
+}
+.status > .btn {
+  flex: none;
+  margin-top: -8px; /* line the button up with the site name */
+}
+.checked {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.add-site {
+  display: grid;
+  gap: 8px;
+  margin-top: 28px;
+}
+.add-site h2,
+.add-site p {
+  margin: 0;
+}
+.add-site input {
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--fg);
+  font: 16px var(--ui); /* 16px stops mobile browsers zooming in on focus */
+}
+.add-site .btn {
+  justify-self: start;
+}
 
 /* ---------- help ---------- */
 .qr {
