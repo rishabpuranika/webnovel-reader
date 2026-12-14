@@ -28,14 +28,14 @@
       <button type="button" class="icon-btn" id="dl" aria-label="Download chapters for offline">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
       </button>
-      <button type="button" class="icon-btn" id="gear" aria-label="Display settings"><span class="aa">Aa</span></button>
+      <button type="button" class="icon-btn" id="gear" aria-label="Settings"><span class="aa">Aa</span></button>
     </header>
 
     <main id="view"></main>
 
     <dialog id="settings" aria-labelledby="settings-title">
       <form method="dialog">
-        <h2 id="settings-title">Display</h2>
+        <h2 id="settings-title">Settings</h2>
         <fieldset class="themes">
           <legend>Theme</legend>
           <label class="swatch light"><input type="radio" name="theme" value="light" /><span>Light</span></label>
@@ -54,6 +54,7 @@
           </select>
         </label>
         <label class="row check"><input type="checkbox" name="endless" /> Endless scroll (next chapter loads below)</label>
+        <section id="sites-settings" class="sites-settings" aria-label="Sites to search"></section>
         <button class="btn primary wide">Done</button>
       </form>
     </dialog>

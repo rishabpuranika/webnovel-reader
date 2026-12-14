@@ -696,6 +696,37 @@ dialog.drawer {
 .add-site .btn {
   justify-self: start;
 }
+/* The settings panel grew long: keep Done reachable while scrolling it. */
+#settings .btn.wide {
+  position: sticky;
+  bottom: 0;
+  box-shadow: 0 -12px 12px var(--card);
+}
+/* Settings → Sites */
+.sites-settings {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.sites-settings > h2 {
+  margin: 0 0 4px;
+}
+.sites-settings .add-site {
+  margin-top: 16px;
+}
+.site-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.site-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
 
 /* ---------- help ---------- */
 .qr {

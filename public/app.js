@@ -109,7 +109,10 @@ settingsForm.addEventListener('input', () => {
   store('settings', settings);
   applySettings();
 });
-$('#gear').addEventListener('click', () => $('#settings').showModal());
+$('#gear').addEventListener('click', () => {
+  $('#settings').showModal();
+  renderSitesSettings();
+});
 for (const dialog of document.querySelectorAll('dialog')) {
   dialog.addEventListener('click', (e) => e.target === dialog && dialog.close()); // tap outside closes
 }
@@ -904,40 +907,46 @@ async function showSites(live, fresh = false) {
         ),
       ),
       h('p', { class: 'muted small checked' }, `Checked ${ago(r.checkedAt)}. `, h('button', { class: 'btn quiet', onclick: () => showSites(live, true) }, 'Check again')),
-      addSiteForm(live),
+      siteAdder(() => showSites(live, true)),
     ),
   );
 }
 
-/** "Add a site": its address, or the address of its results page for the word "test". */
-function addSiteForm(live) {
-  const url = h('input', { type: 'url', name: 'url', required: true, placeholder: 'https://… site or search results link', autocomplete: 'off' });
-  const name = h('input', { type: 'text', name: 'name', maxlength: 40, placeholder: 'Name (optional)', autocomplete: 'off' });
-  const submit = h('button', { class: 'btn primary' }, 'Add site');
-  const hint = h('p', { class: 'muted small' });
+/**
+ * "Add a site": its address, or the address of its results page for the word "test". No <form>,
+ * so it also fits inside the settings dialog's form; Enter in a box adds.
+ */
+function siteAdder(onAdded) {
+  const url = h('input', { type: 'url', placeholder: 'https://… site or search results link', autocomplete: 'off', 'aria-label': 'Site address' });
+  const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Name (optional)', autocomplete: 'off', 'aria-label': 'Site name' });
+  const hint = h('p', { class: 'muted small', hidden: true });
+  const add = async () => {
+    if (!url.value.trim()) return url.focus();
+    button.disabled = true;
+    hint.hidden = false;
+    hint.textContent = 'Looking for the site’s search… this can take a few seconds.';
+    try {
+      const site = await api('/api/sites', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: url.value.trim(), name: name.value }),
+      });
+      sources = null;
+      url.value = name.value = '';
+      hint.hidden = true;
+      toast(`${site.name} added: it's searched with the others now`);
+      onAdded(site);
+    } catch (err) {
+      hint.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const button = h('button', { type: 'button', class: 'btn primary', onclick: add }, 'Add site');
+  for (const box of [url, name]) box.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), add()));
   return h(
-    'form',
-    {
-      class: 'add-site',
-      onsubmit: async (e) => {
-        e.preventDefault();
-        submit.disabled = true;
-        hint.textContent = 'Looking for the site’s search… this can take a few seconds.';
-        try {
-          const site = await api('/api/sites', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ url: url.value, name: name.value }),
-          });
-          sources = null;
-          toast(`${site.name} added: it's searched with the others now`);
-          showSites(live, true);
-        } catch (err) {
-          hint.textContent = err.message;
-          submit.disabled = false;
-        }
-      },
-    },
+    'div',
+    { class: 'add-site' },
     h('h2', {}, 'Add a site'),
     h(
       'p',
@@ -948,8 +957,47 @@ function addSiteForm(live) {
     ),
     url,
     name,
-    submit,
+    button,
     hint,
+  );
+}
+
+/** Settings → Sites: every searched site, Remove on the ones you added, and "Add a site". */
+async function renderSitesSettings() {
+  const box = $('#sites-settings');
+  box.replaceChildren(h('h2', {}, 'Sites to search'), h('p', { class: 'muted small' }, 'Loading…'));
+  let list;
+  try {
+    list = sources = await api('/api/sources');
+  } catch (e) {
+    return box.replaceChildren(h('h2', {}, 'Sites to search'), h('p', { class: 'muted small' }, e.message));
+  }
+  const remove = (site) => async () => {
+    if (!confirm(`Stop searching ${site.name}? Novels from it stay in your library.`)) return;
+    try {
+      await api(`/api/sites?name=${enc(site.name)}`, { method: 'DELETE' });
+      sources = null;
+      toast(`${site.name} removed`);
+      renderSitesSettings();
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  box.replaceChildren(
+    h('h2', {}, 'Sites to search'),
+    h(
+      'ul',
+      { class: 'site-list' },
+      list.map((site) =>
+        h(
+          'li',
+          {},
+          h('span', {}, site.name, site.custom ? h('span', { class: 'muted small' }, ' · added by you') : h('span', { class: 'muted small' }, ' · built in')),
+          site.custom && h('button', { type: 'button', class: 'btn quiet', 'aria-label': `Remove ${site.name}`, onclick: remove(site) }, 'Remove'),
+        ),
+      ),
+    ),
+    siteAdder(renderSitesSettings),
   );
 }
 
